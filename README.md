@@ -36,6 +36,7 @@ A WoW-inspired gambling game. Players alternate rolling a shrinking number — w
 |---|---|
 | `/deathroll amount` | Post an open challenge anyone can accept |
 | `/deathroll amount @user` | Challenge a specific user |
+| `/deathroll-leaderboard` | Show the top players ranked by net bullets won/lost, including total wagered |
 
 - Minimum stake: **5 bullets**
 - Bullets are held in escrow when a game starts
@@ -49,7 +50,7 @@ Solo blackjack against the dealer, played through Discord buttons and wagered in
 | Command | Description |
 |---|---|
 | `/blackjack amount` | Deal a hand and bet the given number of bullets |
-| `/blackjack-leaderboard` | Show the top players ranked by net bullets won/lost (with W-L-P records) |
+| `/blackjack-leaderboard` | Show the top players ranked by net bullets won/lost, including total wagered and W-L-P records |
 
 House rules (fixed):
 - **Minimum bet: 5 bullets**

@@ -39,11 +39,14 @@ def _total_tag(cards, natural: bool | None = None) -> str:
     return f"({total})"
 
 
-def _format_leaderboard(entries: list[tuple[str, int, int, int, int]]) -> str:
-    """Render a monospace table from ranked (name, net, wins, losses, pushes)."""
+def _format_leaderboard(entries: list[tuple[str, int, int, int, int, int]]) -> str:
+    """Render a monospace table from ranked (name, net, wagered, wins, losses, pushes)."""
     lines = []
-    for rank, (name, net, wins, losses, pushes) in enumerate(entries, start=1):
-        lines.append(f"{rank:>2}. {name[:15]:<15} {net:>+6}  ({wins}W-{losses}L-{pushes}P)")
+    for rank, (name, net, wagered, wins, losses, pushes) in enumerate(entries, start=1):
+        lines.append(
+            f"{rank:>2}. {name[:15]:<15} net {net:>+6}  wagered {wagered:>6}  "
+            f"({wins}W-{losses}L-{pushes}P)"
+        )
     return "\n".join(lines)
 
 
@@ -314,7 +317,7 @@ class BlackjackCog(commands.Cog):
 
     @app_commands.command(
         name="blackjack-leaderboard",
-        description="Show the blackjack leaderboard (net bullets won/lost vs the house)",
+        description="Show blackjack net bullets and total wagered",
     )
     @app_commands.guild_only()
     async def blackjack_leaderboard(self, interaction: discord.Interaction):
@@ -327,11 +330,18 @@ class BlackjackCog(commands.Cog):
         for row in rows[:10]:
             member = interaction.guild.get_member(row["user_id"])
             name = member.display_name if member else (row["name"] or f"User {row['user_id']}")
-            entries.append((name, row["net"], row["wins"], row["losses"], row["pushes"]))
+            entries.append((
+                name,
+                row["net"],
+                row["wagered"],
+                row["wins"],
+                row["losses"],
+                row["pushes"],
+            ))
 
         table = _format_leaderboard(entries)
         await interaction.response.send_message(
-            f"🃏 **Blackjack Leaderboard** — net bullets won/lost\n```\n{table}\n```"
+            f"🃏 **Blackjack Leaderboard** — net bullets won/lost and total wagered\n```\n{table}\n```"
         )
 
 

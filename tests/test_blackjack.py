@@ -16,6 +16,7 @@ from blackjack_engine import (
     hand_total,
     is_blackjack,
 )
+from cogs.blackjack import _format_leaderboard
 
 GUILD = 1
 ALICE = 100
@@ -242,6 +243,7 @@ class BlackjackDbTests(unittest.TestCase):
         db.finish_blackjack_game(gid, 10, "win", wins=1)
         rows = db.blackjack_leaderboard(GUILD)
         self.assertEqual(rows[0]["net"], 10)
+        self.assertEqual(rows[0]["wagered"], 10)
         self.assertEqual(rows[0]["wins"], 1)
 
     def test_escrow_update_and_recovery_refunds(self):
@@ -267,7 +269,18 @@ class BlackjackDbTests(unittest.TestCase):
             gid = db.create_blackjack_game(GUILD, ALICE, 5, "alice")
             db.finish_blackjack_game(gid, net, outcome, w, l, p)
         row = db.blackjack_leaderboard(GUILD)[0]
-        self.assertEqual((row["net"], row["wins"], row["losses"], row["pushes"]), (5, 1, 1, 1))
+        self.assertEqual(
+            (row["net"], row["wagered"], row["wins"], row["losses"], row["pushes"]),
+            (5, 15, 1, 1, 1),
+        )
+
+    def test_leaderboard_uses_final_escrow_as_total_wagered(self):
+        db.add_bullets(GUILD, ALICE, 100, "alice")
+        gid = db.create_blackjack_game(GUILD, ALICE, 10, "alice")
+        db.set_blackjack_escrow(gid, 25)
+        db.finish_blackjack_game(gid, -25, "loss", losses=1)
+        row = db.blackjack_leaderboard(GUILD)[0]
+        self.assertEqual(row["wagered"], 25)
 
     def test_split_round_counts_each_hand(self):
         # A single split round that lost one hand and pushed the other must
@@ -277,6 +290,14 @@ class BlackjackDbTests(unittest.TestCase):
         db.finish_blackjack_game(gid, -5, "loss", wins=0, losses=1, pushes=1)
         row = db.blackjack_leaderboard(GUILD)[0]
         self.assertEqual((row["net"], row["wins"], row["losses"], row["pushes"]), (-5, 0, 1, 1))
+
+
+class BlackjackLeaderboardFormatTests(unittest.TestCase):
+    def test_includes_total_wagered(self):
+        out = _format_leaderboard([("alice", 120, 250, 8, 3, 1)])
+        self.assertIn("+120", out)
+        self.assertIn("wagered    250", out)
+        self.assertIn("8W-3L-1P", out)
 
 
 if __name__ == "__main__":
