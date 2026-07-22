@@ -33,7 +33,7 @@ class GenerateFactTests(unittest.TestCase):
         patterns = [_template_pattern(template) for template, _keys in TEMPLATES]
         rng = random.Random(7)
         seen = set()
-        for _ in range(500):
+        for _ in range(2000):
             fact = generate_fact(rng)
             matches = [i for i, pattern in enumerate(patterns) if pattern.match(fact)]
             self.assertEqual(len(matches), 1, f"fact matched {len(matches)} templates: {fact!r}")
