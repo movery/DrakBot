@@ -1,48 +1,54 @@
-import random
-import re
+import datetime
 import unittest
 
-from cogs.space_facts import BANKS, TEMPLATES, generate_fact
+from cogs.space_facts import FACTS, fact_for_day, load_facts
 
 
-def _template_pattern(template: str) -> re.Pattern:
-    """Turn a `{placeholder}` template into a regex that matches any filled-in fact."""
-    parts = re.split(r"(\{\w+\})", template)
-    pattern = "".join(
-        r".+?" if re.fullmatch(r"\{\w+\}", part) else re.escape(part)
-        for part in parts
-    )
-    return re.compile(f"^{pattern}$")
+class LoadFactsTests(unittest.TestCase):
+    def test_facts_file_has_many_unique_entries(self):
+        facts = load_facts()
+        self.assertGreater(len(facts), 100)
+        self.assertEqual(len(facts), len(set(facts)))
+
+    def test_facts_are_nonempty_strings(self):
+        for fact in FACTS:
+            self.assertIsInstance(fact, str)
+            self.assertTrue(fact.strip())
 
 
-class GenerateFactTests(unittest.TestCase):
-    def test_deterministic_with_seeded_rng(self):
-        rng1 = random.Random(42)
-        rng2 = random.Random(42)
-        self.assertEqual(generate_fact(rng1), generate_fact(rng2))
+class FactForDayTests(unittest.TestCase):
+    def test_deterministic_for_same_date(self):
+        date = datetime.date(2026, 1, 1)
+        self.assertEqual(fact_for_day(FACTS, date), fact_for_day(FACTS, date))
 
-    def test_no_leftover_placeholders(self):
-        rng = random.Random(1)
-        for _ in range(200):
-            fact = generate_fact(rng)
-            self.assertNotIn("{", fact)
-            self.assertNotIn("}", fact)
-
-    def test_every_template_is_reachable(self):
-        # A big enough sample should exercise every template at least once.
-        patterns = [_template_pattern(template) for template, _keys in TEMPLATES]
-        rng = random.Random(7)
+    def test_different_dates_within_a_cycle_do_not_repeat(self):
+        # Pull one fact per day for a full cycle and confirm none repeat until
+        # the cycle wraps around, i.e. the rotation covers every fact once.
+        start = datetime.date(2026, 1, 1)
         seen = set()
-        for _ in range(2000):
-            fact = generate_fact(rng)
-            matches = [i for i, pattern in enumerate(patterns) if pattern.match(fact)]
-            self.assertEqual(len(matches), 1, f"fact matched {len(matches)} templates: {fact!r}")
-            seen.add(matches[0])
-        self.assertEqual(len(seen), len(TEMPLATES))
+        for offset in range(len(FACTS)):
+            date = start + datetime.timedelta(days=offset)
+            fact = fact_for_day(FACTS, date)
+            self.assertNotIn(fact, seen)
+            seen.add(fact)
+        self.assertEqual(len(seen), len(FACTS))
 
-    def test_all_bank_keys_used_by_some_template(self):
-        used_keys = {key for _template, keys in TEMPLATES for key in keys}
-        self.assertEqual(used_keys, set(BANKS.keys()))
+    def test_cycle_wraps_around_after_full_rotation(self):
+        start = datetime.date(2026, 1, 1)
+        end = start + datetime.timedelta(days=len(FACTS))
+        self.assertEqual(fact_for_day(FACTS, start), fact_for_day(FACTS, end))
+
+    def test_different_seeds_can_give_different_orders(self):
+        date = datetime.date(2026, 6, 1)
+        # Not guaranteed for every date/list, but true for this fixed sample —
+        # confirms the seed actually affects the rotation order.
+        self.assertNotEqual(
+            fact_for_day(FACTS, date, seed=1), fact_for_day(FACTS, date, seed=2)
+        )
+
+    def test_empty_facts_list_raises(self):
+        with self.assertRaises(ValueError):
+            fact_for_day([], datetime.date(2026, 1, 1))
 
 
 if __name__ == "__main__":
