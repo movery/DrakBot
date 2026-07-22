@@ -49,7 +49,7 @@ Solo blackjack against the dealer, played through Discord buttons and wagered in
 | Command | Description |
 |---|---|
 | `/blackjack amount` | Deal a hand and bet the given number of bullets |
-| `/blackjack-leaderboard` | Show the top players ranked by net bullets won/lost (with W-L-P records) |
+| `/blackjack-leaderboard [losers]` | Show the top players ranked by net bullets won/lost (with W-L-P records). Pass `losers: true` to show the leaderboard in reverse, biggest losers first |
 
 House rules (fixed):
 - **Minimum bet: 5 bullets**
