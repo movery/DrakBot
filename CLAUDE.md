@@ -63,6 +63,13 @@ discord.utils.get(interaction.user.roles, name=BULLET_ADMIN_ROLE) is not None
 - Always call `self.stop()` when a view is done to cancel pending timeouts
 - Store `self.message` on the view to allow `on_timeout` to edit the original message
 
+### Scheduled posting (`discord.ext.tasks`)
+`cogs/space_facts.py` is the only cog on a recurring schedule rather than a slash command
+or event listener. Pattern: `@tasks.loop(time=datetime.time(hour, minute, tzinfo=...))` on a
+cog method, `.start()` in `__init__`, `.cancel()` in `cog_unload`, and a
+`@loop.before_loop` that awaits `bot.wait_until_ready()` so it doesn't fire before the
+gateway connection (and guild cache) is ready.
+
 ### Ephemeral error replies in button handlers
 ```python
 await interaction.response.send_message("Error message", ephemeral=True)
@@ -78,6 +85,7 @@ Do not call `self.stop()` on recoverable errors — the user should still be abl
 | `BULLET_ADMIN_ROLE` | Role name that gates admin commands |
 | `DAILY_BULLET_AMOUNT` | Bullets granted per `/daily` claim (default: 5) |
 | `STREAM_GUARD_ENABLED` | `true` to auto-disconnect early streamers (default: false) |
+| `SPACE_FACT_CHANNEL` | Channel name the daily fake space fact posts to (default: minerals) |
 
 ## Testing
 
@@ -89,6 +97,7 @@ source .venv/bin/activate && python -m unittest discover -s tests
 - `tests/test_db.py` — characterization tests for every `db.py` function, run against a throwaway SQLite file (`db.DB_PATH` is repointed in `setUp`).
 - `tests/test_deathroll.py` — pure message builders and the in-memory game/pending state tracking on `DeathrollCog`.
 - `tests/test_blackjack.py` — the pure `blackjack_engine` (totals, dealer S17, naturals, double, insurance, split/re-split/DAS) plus the blackjack `db.py` functions. The engine draws from the front of its shoe, so tests fix the draw order via `_test_shoe`.
+- `tests/test_space_facts.py` — the pure `generate_fact` template/word-bank mixer in `cogs/space_facts.py`, seeded with `random.Random` for determinism.
 
 When changing `db.py` or deathroll state logic, run the suite first to capture a green baseline, then again after the change. Discord interaction handlers are not unit-tested (they require heavy mocking) — verify those by running the bot.
 
@@ -102,6 +111,7 @@ When changing `db.py` or deathroll state logic, run the suite first to capture a
 | `cogs/deathroll.py` | `/deathroll` — bullet gambling game with Discord UI buttons |
 | `cogs/blackjack.py` | `/blackjack`, `/blackjack-leaderboard` — solo blackjack vs the dealer for bullets |
 | `cogs/stream_guard.py` | Disconnects users who stream within 5s of joining voice |
+| `cogs/space_facts.py` | Posts a made-up "space fact" daily at 9am EST to the `SPACE_FACT_CHANNEL` channel |
 
 ### Blackjack (`cogs/blackjack.py` + `blackjack_engine.py`)
 Pure game logic lives in the discord-free `blackjack_engine.py` (so it is unit-tested
