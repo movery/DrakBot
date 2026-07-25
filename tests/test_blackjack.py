@@ -16,6 +16,7 @@ from blackjack_engine import (
     hand_total,
     is_blackjack,
 )
+from cogs.blackjack import _order_leaderboard
 
 GUILD = 1
 ALICE = 100
@@ -277,6 +278,18 @@ class BlackjackDbTests(unittest.TestCase):
         db.finish_blackjack_game(gid, -5, "loss", wins=0, losses=1, pushes=1)
         row = db.blackjack_leaderboard(GUILD)[0]
         self.assertEqual((row["net"], row["wins"], row["losses"], row["pushes"]), (-5, 0, 1, 1))
+
+
+class LeaderboardOrderTests(unittest.TestCase):
+    def test_losers_false_keeps_descending_order(self):
+        rows = [{"net": 10}, {"net": 0}, {"net": -10}]
+        self.assertEqual(_order_leaderboard(rows, losers=False), rows)
+
+    def test_losers_true_reverses_to_ascending_order(self):
+        rows = [{"net": 10}, {"net": 0}, {"net": -10}]
+        self.assertEqual(
+            [r["net"] for r in _order_leaderboard(rows, losers=True)], [-10, 0, 10]
+        )
 
 
 if __name__ == "__main__":

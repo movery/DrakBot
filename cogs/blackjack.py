@@ -47,6 +47,11 @@ def _format_leaderboard(entries: list[tuple[str, int, int, int, int]]) -> str:
     return "\n".join(lines)
 
 
+def _order_leaderboard(rows: list, losers: bool) -> list:
+    """`rows` is sorted descending by net; reverse it to rank biggest losers first."""
+    return list(reversed(rows)) if losers else rows
+
+
 class BlackjackView(discord.ui.View):
     def __init__(self, cog: "BlackjackCog", player: discord.Member, guild_id: int,
                  game: BlackjackGame, game_id: int):
@@ -316,12 +321,15 @@ class BlackjackCog(commands.Cog):
         name="blackjack-leaderboard",
         description="Show the blackjack leaderboard (net bullets won/lost vs the house)",
     )
+    @app_commands.describe(losers="Show the leaderboard in reverse, biggest losers first (default: false)")
     @app_commands.guild_only()
-    async def blackjack_leaderboard(self, interaction: discord.Interaction):
+    async def blackjack_leaderboard(self, interaction: discord.Interaction, losers: bool = False):
         rows = db.blackjack_leaderboard(interaction.guild_id)
         if not rows:
             await interaction.response.send_message("No blackjack rounds have been completed yet.")
             return
+
+        rows = _order_leaderboard(rows, losers)
 
         entries = []
         for row in rows[:10]:
@@ -330,8 +338,9 @@ class BlackjackCog(commands.Cog):
             entries.append((name, row["net"], row["wins"], row["losses"], row["pushes"]))
 
         table = _format_leaderboard(entries)
+        title = "🃏 **Blackjack Leaderboard (Losers)**" if losers else "🃏 **Blackjack Leaderboard**"
         await interaction.response.send_message(
-            f"🃏 **Blackjack Leaderboard** — net bullets won/lost\n```\n{table}\n```"
+            f"{title} — net bullets won/lost\n```\n{table}\n```"
         )
 
 
