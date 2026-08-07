@@ -67,7 +67,7 @@ Bullets are escrowed when the hand is dealt — the base bet up front, with each
 When enabled, any user who starts streaming video (camera or Go Live) within 5 seconds of joining a voice channel is automatically disconnected. Controlled via the `STREAM_GUARD_ENABLED` env var.
 
 ### Space Facts
-Posts a "space fact" every day at 9:00 AM EST to the channel named in `SPACE_FACT_CHANNEL` (default `minerals`) in every server the bot is in. Each entry in [`data/space_facts.json`](data/space_facts.json) is a real space fact with one detail — a number, name, or date — deliberately changed, so it reads like a genuine fact but is quietly wrong. Facts rotate through the full list once (in a fixed shuffled order) before any repeat.
+Posts a "space fact" every day at 9:00 AM EST to the channel named in `SPACE_FACT_CHANNEL` (default `minerals`) in every server the bot is in. Each entry in [`data/space_facts.json`](data/space_facts.json) is a real, verified space fact — curated for being the kind that sounds too weird to be true. Facts rotate through the full list once (in a fixed shuffled order) before any repeat.
 
 ---
 
@@ -123,7 +123,7 @@ Posts a "space fact" every day at 9:00 AM EST to the channel named in `SPACE_FAC
 | `BULLET_ADMIN_ROLE` | Yes | — | Exact name of the Discord role that can use admin commands |
 | `DAILY_BULLET_AMOUNT` | No | `5` | Bullets granted by `/daily` |
 | `STREAM_GUARD_ENABLED` | No | `false` | Set to `true` to enable the stream guard feature |
-| `SPACE_FACT_CHANNEL` | No | `minerals` | Name of the text channel the daily fake space fact is posted to |
+| `SPACE_FACT_CHANNEL` | No | `minerals` | Name of the text channel the daily space fact is posted to |
 
 ---
 

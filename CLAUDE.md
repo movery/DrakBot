@@ -64,11 +64,11 @@ discord.utils.get(interaction.user.roles, name=BULLET_ADMIN_ROLE) is not None
 - Store `self.message` on the view to allow `on_timeout` to edit the original message
 
 ### Static data (`data/`)
-`data/space_facts.json` holds the space-facts word list — a flat JSON array of strings, each
-a real space fact with one detail deliberately changed. `cogs/space_facts.py` loads it once at
-import time into `FACTS`; `fact_for_day()` shuffles the index order with a fixed seed and picks
-by day-of-cycle, so every fact is shown once before any repeat instead of a plain random choice
-that could repeat soon.
+`data/space_facts.json` holds the space-facts list — a flat JSON array of strings, each a real,
+verified space fact curated for sounding too strange to be true. `cogs/space_facts.py` loads it
+once at import time into `FACTS`; `fact_for_day()` shuffles the index order with a fixed seed and
+picks by day-of-cycle, so every fact is shown once before any repeat instead of a plain random
+choice that could repeat soon.
 
 ### Scheduled posting (`discord.ext.tasks`)
 `cogs/space_facts.py` is the only cog on a recurring schedule rather than a slash command
@@ -118,7 +118,7 @@ When changing `db.py` or deathroll state logic, run the suite first to capture a
 | `cogs/deathroll.py` | `/deathroll` — bullet gambling game with Discord UI buttons |
 | `cogs/blackjack.py` | `/blackjack`, `/blackjack-leaderboard` — solo blackjack vs the dealer for bullets |
 | `cogs/stream_guard.py` | Disconnects users who stream within 5s of joining voice |
-| `cogs/space_facts.py` | Posts a real-but-subtly-wrong "space fact" daily at 9am EST to the `SPACE_FACT_CHANNEL` channel |
+| `cogs/space_facts.py` | Posts a real, unbelievable-sounding "space fact" daily at 9am EST to the `SPACE_FACT_CHANNEL` channel |
 
 ### Blackjack (`cogs/blackjack.py` + `blackjack_engine.py`)
 Pure game logic lives in the discord-free `blackjack_engine.py` (so it is unit-tested
