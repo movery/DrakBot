@@ -29,7 +29,6 @@ async def setup_hook():
     await bot.load_extension("cogs.deathroll")
     await bot.load_extension("cogs.blackjack")
     await bot.load_extension("cogs.stream_guard")
-    await bot.load_extension("cogs.space_facts")
 
 bot.setup_hook = setup_hook
 
