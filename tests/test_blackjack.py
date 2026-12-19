@@ -4,9 +4,12 @@ The engine draws cards from the front of its shoe, so tests fix the draw order
 with `_test_shoe`. Deal order is: player card 1, dealer up-card, player card 2,
 dealer hole card, then any further draws in list order.
 """
+import asyncio
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import db
 from blackjack_engine import (
@@ -16,6 +19,7 @@ from blackjack_engine import (
     hand_total,
     is_blackjack,
 )
+import cogs.blackjack as bj_cog
 from cogs.blackjack import _order_leaderboard
 
 GUILD = 1
@@ -270,6 +274,26 @@ class BlackjackDbTests(unittest.TestCase):
         row = db.blackjack_leaderboard(GUILD)[0]
         self.assertEqual((row["net"], row["wins"], row["losses"], row["pushes"]), (5, 1, 1, 1))
 
+    def test_refund_single_game(self):
+        db.add_bullets(GUILD, BOB, 100, "bob")
+        db.deduct_bullets(GUILD, BOB, 10, "bob")
+        gid = db.create_blackjack_game(GUILD, BOB, 10, "bob")
+        db.deduct_bullets(GUILD, BOB, 10, "bob")  # a double
+        db.set_blackjack_escrow(gid, 20)
+        self.assertEqual(db.refund_blackjack_game(gid), 20)
+        self.assertEqual(db.get_bullets(GUILD, BOB), 100)
+        # a second refund (or the startup recovery) must not pay out again
+        self.assertIsNone(db.refund_blackjack_game(gid))
+        self.assertEqual(db.recover_blackjack_games(), [])
+        self.assertEqual(db.get_bullets(GUILD, BOB), 100)
+
+    def test_refund_ignores_finished_game(self):
+        db.add_bullets(GUILD, ALICE, 100, "alice")
+        gid = db.create_blackjack_game(GUILD, ALICE, 10, "alice")
+        db.finish_blackjack_game(gid, -10, "loss", losses=1)
+        self.assertIsNone(db.refund_blackjack_game(gid))
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 100)
+
     def test_split_round_counts_each_hand(self):
         # A single split round that lost one hand and pushed the other must
         # record both a loss and a push, even though the net is negative.
@@ -278,6 +302,102 @@ class BlackjackDbTests(unittest.TestCase):
         db.finish_blackjack_game(gid, -5, "loss", wins=0, losses=1, pushes=1)
         row = db.blackjack_leaderboard(GUILD)[0]
         self.assertEqual((row["net"], row["wins"], row["losses"], row["pushes"]), (-5, 0, 1, 1))
+
+
+class BlackjackStartFailureTests(unittest.IsolatedAsyncioTestCase):
+    """A round whose opening message never reaches Discord must not leave the
+    player locked out with their bet held (the 2026-12-19 stuck-round bug)."""
+
+    def setUp(self):
+        fd, self._path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        self._orig_path = db.DB_PATH
+        db.DB_PATH = self._path
+        db.init_db()
+        db.add_bullets(GUILD, ALICE, 100, "alice")
+        self.cog = bj_cog.BlackjackCog()
+        self.player = SimpleNamespace(id=ALICE, name="alice", mention="@alice")
+
+    def tearDown(self):
+        db.DB_PATH = self._orig_path
+        os.remove(self._path)
+
+    def _interaction(self, send_error=None, fetch_error=None):
+        response = SimpleNamespace(send_message=mock.AsyncMock(side_effect=send_error))
+        return SimpleNamespace(
+            guild_id=GUILD, user=self.player, response=response,
+            original_response=mock.AsyncMock(side_effect=fetch_error),
+        )
+
+    def _patch_shoe(self, cards):
+        def make_game(amount):
+            return BlackjackGame(amount, _test_shoe=list(cards))
+        return mock.patch.object(bj_cog, "BlackjackGame", make_game)
+
+    def _game_rows(self):
+        conn = db.get_connection()
+        try:
+            return [tuple(r) for r in conn.execute("SELECT status, escrow FROM blackjack_games")]
+        finally:
+            conn.close()
+
+    async def _start(self, interaction, amount=10):
+        await self.cog.blackjack.callback(self.cog, interaction, amount)
+
+    async def test_send_timeout_refunds_and_releases(self):
+        with self._patch_shoe([c("9"), c("7"), c("8"), c("K")]):  # 17 vs 17: playable
+            with self.assertRaises(asyncio.TimeoutError):
+                await self._start(self._interaction(send_error=asyncio.TimeoutError()))
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 100)
+        self.assertEqual(self.cog._active, set())
+        self.assertEqual(self._game_rows(), [("refunded", 10)])
+
+    async def test_send_cancelled_refunds_and_releases(self):
+        with self._patch_shoe([c("9"), c("7"), c("8"), c("K")]):
+            with self.assertRaises(asyncio.CancelledError):
+                await self._start(self._interaction(send_error=asyncio.CancelledError()))
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 100)
+        self.assertEqual(self.cog._active, set())
+
+    async def test_send_failure_after_natural_keeps_payout(self):
+        # Player natural vs dealer 17: the round settles (pays 3:2) before the
+        # send, so a failed send must not refund the bet on top of the payout.
+        with self._patch_shoe([c("A"), c("7"), c("K"), c("K")]):
+            with self.assertRaises(asyncio.TimeoutError):
+                await self._start(self._interaction(send_error=asyncio.TimeoutError()))
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 115)
+        self.assertEqual(self.cog._active, set())
+        self.assertEqual(self._game_rows(), [("finished", 10)])
+
+    async def test_failure_before_recording_refunds(self):
+        def broken_create(*args, **kwargs):
+            raise RuntimeError("db unavailable")
+        with self._patch_shoe([c("9"), c("7"), c("8"), c("K")]), \
+                mock.patch.object(db, "create_blackjack_game", broken_create):
+            with self.assertRaises(RuntimeError):
+                await self._start(self._interaction())
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 100)
+        self.assertEqual(self.cog._active, set())
+
+    async def test_lost_message_handle_still_settles_on_timeout(self):
+        interaction = self._interaction(fetch_error=asyncio.TimeoutError())
+        with self._patch_shoe([c("9"), c("7"), c("8"), c("K")]):
+            await self._start(interaction)  # must not raise
+        view = interaction.response.send_message.call_args.kwargs["view"]
+        self.assertIsNone(view.message)
+        self.assertEqual(self.cog._active, {(GUILD, ALICE)})
+        await view.on_timeout()  # stands 17 vs dealer 17: push
+        self.assertEqual(self.cog._active, set())
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 100)
+        self.assertEqual(self._game_rows(), [("finished", 10)])
+
+    async def test_normal_start_unchanged(self):
+        interaction = self._interaction()
+        with self._patch_shoe([c("9"), c("7"), c("8"), c("K")]):
+            await self._start(interaction)
+        self.assertEqual(db.get_bullets(GUILD, ALICE), 90)
+        self.assertEqual(self.cog._active, {(GUILD, ALICE)})
+        self.assertEqual(self._game_rows(), [("active", 10)])
 
 
 class LeaderboardOrderTests(unittest.TestCase):

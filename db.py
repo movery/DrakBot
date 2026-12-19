@@ -340,6 +340,47 @@ def finish_blackjack_game(game_id: int, net: int, outcome: str,
         """, (net, outcome, wins, losses, pushes, now, game_id))
 
 
+def _refund_blackjack_row(conn, row, now: str) -> bool:
+    """Return a round's escrow to its player and mark it 'refunded'.
+
+    Only a row that is still 'active' is touched, so a round can never be
+    refunded twice or after it settled. Returns True if it was refunded.
+    """
+    cursor = conn.execute("""
+        UPDATE blackjack_games
+        SET status='refunded', outcome='refunded', finished_at=?
+        WHERE id=? AND status='active'
+    """, (now, row["id"]))
+    if cursor.rowcount != 1:
+        return False
+    conn.execute("""
+        INSERT INTO bullets (guild_id, user_id, amount, nickname)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            amount = amount + excluded.amount,
+            nickname = COALESCE(excluded.nickname, nickname)
+    """, (row["guild_id"], row["user_id"], row["escrow"], row["user_name"]))
+    log.info(
+        "refunded blackjack game %d: %d bullets to player %d",
+        row["id"], row["escrow"], row["user_id"]
+    )
+    return True
+
+
+def refund_blackjack_game(game_id: int) -> int | None:
+    """Refund one round that can't be played (e.g. its message never reached
+    Discord). Returns the bullets refunded, or None if the round was no longer
+    active (already settled or refunded)."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM blackjack_games WHERE id=? AND status='active'", (game_id,)
+        ).fetchone()
+        if row is None or not _refund_blackjack_row(conn, row, now):
+            return None
+        return row["escrow"]
+
+
 def recover_blackjack_games() -> list:
     """Refund the held escrow for any round left 'active' by a crash/restart.
 
@@ -352,24 +393,7 @@ def recover_blackjack_games() -> list:
         rows = conn.execute(
             "SELECT * FROM blackjack_games WHERE status='active'"
         ).fetchall()
-        for row in rows:
-            conn.execute("""
-                INSERT INTO bullets (guild_id, user_id, amount, nickname)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(guild_id, user_id) DO UPDATE SET
-                    amount = amount + excluded.amount,
-                    nickname = COALESCE(excluded.nickname, nickname)
-            """, (row["guild_id"], row["user_id"], row["escrow"], row["user_name"]))
-            conn.execute("""
-                UPDATE blackjack_games
-                SET status='refunded', outcome='refunded', finished_at=?
-                WHERE id=?
-            """, (now, row["id"]))
-            log.info(
-                "refunded blackjack game %d: %d bullets to player %d",
-                row["id"], row["escrow"], row["user_id"]
-            )
-        return rows
+        return [row for row in rows if _refund_blackjack_row(conn, row, now)]
 
 
 def blackjack_leaderboard(guild_id: int) -> list[dict]:

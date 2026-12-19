@@ -108,6 +108,22 @@ class BlackjackView(discord.ui.View):
         )
         self.stop()
 
+    def abandon(self, reason: str):
+        """Give up on a round that can't be played: refund whatever is still in
+        escrow and release the player so they can start a new round. A round
+        that already settled (e.g. a natural blackjack) is left as it is."""
+        already_settled = self._settled
+        self._settled = True
+        self.stop()
+        self.cog._active.discard((self.guild_id, self.player.id))
+        if already_settled:
+            return
+        refunded = db.refund_blackjack_game(self.game_id)
+        log.warning(
+            "blackjack game %d abandoned (%s): refunded %s bullet(s) to %s (%d)",
+            self.game_id, reason, refunded, self.player.name, self.player.id,
+        )
+
     # --- rendering ---------------------------------------------------------
     def _dealer_line(self) -> str:
         game = self.game
@@ -196,12 +212,19 @@ class BlackjackView(discord.ui.View):
         return True
 
     async def on_timeout(self):
-        if self._settled or not self.message:
+        if self._settled:
             return
+        # Settle first, even if we never got a handle on the message, so the
+        # player is never left locked in a round with their bullets held.
         self.game.stand_all()
         self._maybe_resolve()
         self._sync()
-        await self.message.edit(content=self.render(), view=None)
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(content=self.render(), view=None)
+        except Exception:
+            log.exception("blackjack game %d: couldn't edit the timed-out round", self.game_id)
 
     # --- buttons -----------------------------------------------------------
     @discord.ui.button(label="Hit", style=discord.ButtonStyle.primary, row=0)
@@ -299,23 +322,50 @@ class BlackjackCog(commands.Cog):
             await interaction.response.send_message("You don't have enough bullets.", ephemeral=True)
             return
 
-        self._active.add((guild_id, player.id))
-        game = BlackjackGame(amount)
-        game.deal_initial()
-        game_id = db.create_blackjack_game(guild_id, player.id, amount, player.name)
-        log.info(
-            "blackjack game %d started in guild %d: %s (%d) for %d bullet(s)",
-            game_id, guild_id, player.name, player.id, amount,
-        )
+        key = (guild_id, player.id)
+        self._active.add(key)
+        game_id = None
+        view = None
+        try:
+            game = BlackjackGame(amount)
+            game.deal_initial()
+            game_id = db.create_blackjack_game(guild_id, player.id, amount, player.name)
+            log.info(
+                "blackjack game %d started in guild %d: %s (%d) for %d bullet(s)",
+                game_id, guild_id, player.name, player.id, amount,
+            )
 
-        view = BlackjackView(self, player, guild_id, game, game_id)
-        view._maybe_resolve()  # resolves immediately on a natural blackjack
-        view._sync()
-        interactive = view.settlement is None
-        await interaction.response.send_message(
-            content=view.render(), view=view if interactive else None
-        )
-        view.message = await interaction.original_response()
+            view = BlackjackView(self, player, guild_id, game, game_id)
+            view._maybe_resolve()  # resolves immediately on a natural blackjack
+            view._sync()
+            interactive = view.settlement is None
+            await interaction.response.send_message(
+                content=view.render(), view=view if interactive else None
+            )
+        except BaseException:
+            # The round never reached Discord (e.g. the send timed out during a
+            # gateway reconnect), so its buttons can't work. Refund the bet and
+            # release the player instead of leaving them stuck until a restart.
+            if view is not None:
+                view.abandon("start failed")
+            elif game_id is not None:
+                db.refund_blackjack_game(game_id)
+                self._active.discard(key)
+            else:
+                db.add_bullets(guild_id, player.id, amount, player.name)
+                self._active.discard(key)
+                log.warning(
+                    "blackjack start failed before recording: refunded %d bullet(s) to %s (%d)",
+                    amount, player.name, player.id,
+                )
+            raise
+
+        # The round is live from here; if fetching the message fails, the view
+        # still settles itself on timeout (it just can't edit the message).
+        try:
+            view.message = await interaction.original_response()
+        except Exception:
+            log.exception("blackjack game %d: couldn't fetch the round's message", game_id)
 
     @app_commands.command(
         name="blackjack-leaderboard",
