@@ -269,7 +269,7 @@ def deathroll_leaderboard(guild_id: int) -> list[dict]:
     Each finished game moves `stake` from the loser to the winner, so the
     winner's net for that game is +stake and the loser's is -stake. Active and
     refunded games net zero and are excluded. Returns one dict per player —
-    {user_id, name, net, wins, losses} — sorted by net descending.
+    {user_id, name, net, wagered, wins, losses} — sorted by net descending.
     """
     with _connect() as conn:
         rows = conn.execute(
@@ -286,10 +286,19 @@ def deathroll_leaderboard(guild_id: int) -> list[dict]:
             (row["challengee_id"], row["challengee_name"]),
         ):
             entry = stats.setdefault(
-                uid, {"user_id": uid, "name": name, "net": 0, "wins": 0, "losses": 0}
+                uid,
+                {
+                    "user_id": uid,
+                    "name": name,
+                    "net": 0,
+                    "wagered": 0,
+                    "wins": 0,
+                    "losses": 0,
+                },
             )
             if name:  # rows are time-ordered, so this keeps the most recent name
                 entry["name"] = name
+            entry["wagered"] += row["stake"]
             if row["winner_id"] == uid:
                 entry["net"] += row["stake"]
                 entry["wins"] += 1
@@ -402,11 +411,11 @@ def blackjack_leaderboard(guild_id: int) -> list[dict]:
     A round's `net` is the player's profit (+) or loss (-) against the house.
     Win/loss/push are counted per hand (so a split round can add to more than
     one tally). Active and refunded rounds are excluded. Returns one dict per
-    player — {user_id, name, net, wins, losses, pushes} — sorted by net descending.
+    player — {user_id, name, net, wagered, wins, losses, pushes} — sorted by net descending.
     """
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT user_id, user_name, net, wins, losses, pushes FROM blackjack_games "
+            "SELECT user_id, user_name, escrow, net, wins, losses, pushes FROM blackjack_games "
             "WHERE guild_id=? AND status='finished' ORDER BY finished_at",
             (guild_id,)
         ).fetchall()
@@ -416,11 +425,12 @@ def blackjack_leaderboard(guild_id: int) -> list[dict]:
         entry = stats.setdefault(
             row["user_id"],
             {"user_id": row["user_id"], "name": row["user_name"],
-             "net": 0, "wins": 0, "losses": 0, "pushes": 0},
+             "net": 0, "wagered": 0, "wins": 0, "losses": 0, "pushes": 0},
         )
         if row["user_name"]:  # rows are time-ordered, so this keeps the latest name
             entry["name"] = row["user_name"]
         entry["net"] += row["net"] or 0
+        entry["wagered"] += row["escrow"]
         entry["wins"] += row["wins"]
         entry["losses"] += row["losses"]
         entry["pushes"] += row["pushes"]

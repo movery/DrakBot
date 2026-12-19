@@ -244,9 +244,11 @@ class DeathrollLeaderboardTests(DbTestCase):
         self._finished_game(ALICE, BOB, 10, winner=ALICE)
         board = {row["user_id"]: row for row in db.deathroll_leaderboard(GUILD)}
         self.assertEqual(board[ALICE]["net"], 10)
+        self.assertEqual(board[ALICE]["wagered"], 10)
         self.assertEqual(board[ALICE]["wins"], 1)
         self.assertEqual(board[ALICE]["losses"], 0)
         self.assertEqual(board[BOB]["net"], -10)
+        self.assertEqual(board[BOB]["wagered"], 10)
         self.assertEqual(board[BOB]["losses"], 1)
 
     def test_accumulates_across_games_and_sorts_by_net(self):
@@ -257,6 +259,9 @@ class DeathrollLeaderboardTests(DbTestCase):
         nets = {r["user_id"]: r["net"] for r in board}
         self.assertEqual(nets[ALICE], 5)
         self.assertEqual(nets[BOB], -5)
+        wagered = {r["user_id"]: r["wagered"] for r in board}
+        self.assertEqual(wagered[ALICE], 15)
+        self.assertEqual(wagered[BOB], 15)
 
     def test_active_and_refunded_games_excluded(self):
         db.create_deathroll_game(GUILD, ALICE, BOB, 10)  # active, never finished
