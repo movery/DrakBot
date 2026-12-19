@@ -92,6 +92,38 @@ def init_db():
             conn.execute("UPDATE blackjack_games SET wins=1 WHERE status='finished' AND net>0")
             conn.execute("UPDATE blackjack_games SET losses=1 WHERE status='finished' AND net<0")
             conn.execute("UPDATE blackjack_games SET pushes=1 WHERE status='finished' AND net=0")
+
+        # Crash: one row per round (its crash point is fixed at creation) and
+        # one per bet. A bet stays 'active' while its bullets are held, so an
+        # interrupted round can be refunded.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS crash_rounds (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                guild_id    INTEGER NOT NULL,
+                channel_id  INTEGER,
+                crash_x100  INTEGER NOT NULL,
+                status      TEXT NOT NULL,
+                created_at  TEXT NOT NULL,
+                finished_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS crash_bets (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                round_id     INTEGER NOT NULL REFERENCES crash_rounds(id),
+                guild_id     INTEGER NOT NULL,
+                user_id      INTEGER NOT NULL,
+                user_name    TEXT,
+                bet          INTEGER NOT NULL,
+                auto_x100    INTEGER,
+                status       TEXT NOT NULL,
+                cashout_x100 INTEGER,
+                payout       INTEGER,
+                created_at   TEXT NOT NULL,
+                finished_at  TEXT,
+                UNIQUE (round_id, user_id)
+            )
+        """)
     log.debug("database initialized at %s", DB_PATH)
 
 
@@ -434,4 +466,156 @@ def blackjack_leaderboard(guild_id: int) -> list[dict]:
         entry["wins"] += row["wins"]
         entry["losses"] += row["losses"]
         entry["pushes"] += row["pushes"]
+    return sorted(stats.values(), key=lambda e: e["net"], reverse=True)
+
+
+# --- crash ---------------------------------------------------------------------
+# Multipliers are integer hundredths (x100): 2.37x is stored as 237.
+
+def _credit(conn, guild_id: int, user_id: int, amount: int, name: str | None):
+    conn.execute("""
+        INSERT INTO bullets (guild_id, user_id, amount, nickname)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(guild_id, user_id) DO UPDATE SET
+            amount = amount + excluded.amount,
+            nickname = COALESCE(excluded.nickname, nickname)
+    """, (guild_id, user_id, amount, name))
+
+
+def create_crash_round(guild_id: int, channel_id: int | None, crash_x100: int) -> int:
+    """Record a new round (status 'active') with its pre-drawn crash point."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        cursor = conn.execute("""
+            INSERT INTO crash_rounds (guild_id, channel_id, crash_x100, status, created_at)
+            VALUES (?, ?, ?, 'active', ?)
+        """, (guild_id, channel_id, crash_x100, now))
+        return cursor.lastrowid
+
+
+def place_crash_bet(round_id: int, guild_id: int, user_id: int, user_name: str | None,
+                    bet: int, auto_x100: int | None = None) -> int | None:
+    """Take `bet` bullets and record the bet, in one transaction. Returns the
+    bet id, or None if the player can't afford it. A second bet by the same
+    player in the same round raises sqlite3.IntegrityError (nothing is taken)."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        cursor = conn.execute(
+            "UPDATE bullets SET amount = amount - ?, nickname = COALESCE(?, nickname) "
+            "WHERE guild_id=? AND user_id=? AND amount >= ?",
+            (bet, user_name, guild_id, user_id, bet)
+        )
+        if cursor.rowcount != 1:
+            return None
+        cursor = conn.execute("""
+            INSERT INTO crash_bets
+                (round_id, guild_id, user_id, user_name, bet, auto_x100, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
+        """, (round_id, guild_id, user_id, user_name, bet, auto_x100, now))
+        return cursor.lastrowid
+
+
+def cash_out_crash_bet(bet_id: int, x100: int) -> int | None:
+    """Pay an active bet out at `x100`. Returns the payout, or None if the bet
+    was already settled (so it can never be paid twice)."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM crash_bets WHERE id=? AND status='active'", (bet_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        paid = row["bet"] * x100 // 100
+        cursor = conn.execute("""
+            UPDATE crash_bets SET status='cashed', cashout_x100=?, payout=?, finished_at=?
+            WHERE id=? AND status='active'
+        """, (x100, paid, now, bet_id))
+        if cursor.rowcount != 1:
+            return None
+        _credit(conn, row["guild_id"], row["user_id"], paid, row["user_name"])
+        return paid
+
+
+def finish_crash_round(round_id: int):
+    """The round crashed: every bet still riding is lost."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        conn.execute("""
+            UPDATE crash_bets SET status='lost', payout=0, finished_at=?
+            WHERE round_id=? AND status='active'
+        """, (now, round_id))
+        conn.execute("""
+            UPDATE crash_rounds SET status='finished', finished_at=?
+            WHERE id=? AND status='active'
+        """, (now, round_id))
+
+
+def _refund_crash_round(conn, round_id: int, now: str) -> list:
+    rows = conn.execute(
+        "SELECT * FROM crash_bets WHERE round_id=? AND status='active'", (round_id,)
+    ).fetchall()
+    refunded = []
+    for row in rows:
+        cursor = conn.execute("""
+            UPDATE crash_bets SET status='refunded', payout=bet, finished_at=?
+            WHERE id=? AND status='active'
+        """, (now, row["id"]))
+        if cursor.rowcount == 1:
+            _credit(conn, row["guild_id"], row["user_id"], row["bet"], row["user_name"])
+            log.info("refunded crash bet %d (round %d): %d bullets to player %d",
+                     row["id"], round_id, row["bet"], row["user_id"])
+            refunded.append(row)
+    conn.execute("""
+        UPDATE crash_rounds SET status='refunded', finished_at=?
+        WHERE id=? AND status='active'
+    """, (now, round_id))
+    return refunded
+
+
+def refund_crash_round(round_id: int) -> list:
+    """Refund every unsettled bet in a round that can't finish (cash-outs that
+    were already paid stay paid) and close the round. Returns refunded bets."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        return _refund_crash_round(conn, round_id, now)
+
+
+def recover_crash_rounds() -> list:
+    """At startup: refund unsettled bets of any round left 'active' by a
+    crash/restart. Returns the refunded bets (for logging)."""
+    now = datetime.datetime.now(_EST).isoformat()
+    with _connect() as conn:
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM crash_rounds WHERE status='active'").fetchall()]
+        refunded = []
+        for round_id in ids:
+            refunded.extend(_refund_crash_round(conn, round_id, now))
+        return refunded
+
+
+def crash_leaderboard(guild_id: int) -> list[dict]:
+    """Aggregate settled crash bets per player: {user_id, name, net, wagered,
+    wins (cashed out), losses (crashed), best_x100}, sorted by net descending.
+    Active and refunded bets are excluded."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT user_id, user_name, bet, payout, status, cashout_x100 FROM crash_bets "
+            "WHERE guild_id=? AND status IN ('cashed', 'lost') ORDER BY id",
+            (guild_id,)
+        ).fetchall()
+    stats: dict[int, dict] = {}
+    for row in rows:
+        entry = stats.setdefault(row["user_id"], {
+            "user_id": row["user_id"], "name": row["user_name"], "net": 0,
+            "wagered": 0, "wins": 0, "losses": 0, "best_x100": None,
+        })
+        if row["user_name"]:  # rows are time-ordered, so this keeps the latest name
+            entry["name"] = row["user_name"]
+        entry["net"] += (row["payout"] or 0) - row["bet"]
+        entry["wagered"] += row["bet"]
+        if row["status"] == "cashed":
+            entry["wins"] += 1
+            entry["best_x100"] = max(entry["best_x100"] or 0, row["cashout_x100"])
+        else:
+            entry["losses"] += 1
     return sorted(stats.values(), key=lambda e: e["net"], reverse=True)

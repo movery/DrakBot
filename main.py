@@ -23,11 +23,15 @@ async def setup_hook():
     refunded_bj = db.recover_blackjack_games()
     if refunded_bj:
         log.info("Refunded %d interrupted blackjack game(s).", len(refunded_bj))
+    refunded_crash = db.recover_crash_rounds()
+    if refunded_crash:
+        log.info("Refunded %d interrupted crash bet(s).", len(refunded_crash))
     await bot.load_extension("cogs.bullets")
     await bot.load_extension("cogs.flee")
     await bot.load_extension("cogs.daily")
     await bot.load_extension("cogs.deathroll")
     await bot.load_extension("cogs.blackjack")
+    await bot.load_extension("cogs.crash")
     await bot.load_extension("cogs.stream_guard")
 
 bot.setup_hook = setup_hook

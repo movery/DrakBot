@@ -64,6 +64,21 @@ House rules (fixed):
 
 Bullets are escrowed when the hand is dealt — the base bet up front, with each double/split/insurance deducting more — so an interrupted round is fully refunded on the next startup. Each player has **120 seconds** to act before the round auto-resolves. Win/loss/push records are tracked per hand, so a split round can score multiple results at once.
 
+### Crash
+A shared rocket round: the multiplier climbs until it crashes. Cash out before it does.
+
+| Command | Description |
+|---|---|
+| `/crash amount [auto_cashout]` | Start a round, or join the one taking bets. `auto_cashout` (1.01–100) cashes you out automatically at that multiplier |
+| `/crash-leaderboard [losers]` | Show the top players by net bullets, with total wagered, cash-outs vs crashes, and best cash-out |
+
+- **Minimum bet: 5 bullets**, one bet per player per round, one round per server at a time
+- **20-second betting window.** The **Join** button bets the same as the starter; `/crash` lets you choose your own amount
+- After launch the multiplier rises (~2x at 8s, ~10x at 26s). Press **Cash out** to collect bet × multiplier, rounded down. If it crashes first, you lose your bet
+- The crash point is drawn when the round starts: the chance of reaching a multiplier *m* is 0.97 / *m* (house edge ~3%). About 4% of rounds crash instantly at 1.00x
+- Capped at **100x**: anyone still aboard is paid out at 100x
+- Bets are held in escrow; if the bot restarts mid-round, unsettled bets are refunded
+
 ### Stream Guard
 When enabled, any user who starts streaming video (camera or Go Live) within 5 seconds of joining a voice channel is automatically disconnected. Controlled via the `STREAM_GUARD_ENABLED` env var.
 
